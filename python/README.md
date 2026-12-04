@@ -41,8 +41,8 @@ Windows is the exception: there is no system OpenSSL to link, so that wheel
 carries its own statically. Nothing to install, but a fix there needs a new
 release rather than an operating-system update.
 
-Wheels are published for linux-x86_64, macos-arm64 and windows-x86_64. Other
-platforms build from source — see the repository README.
+Wheels are published for linux-x86_64, linux-aarch64, macos-arm64 and
+windows-x86_64. Other platforms build from source — see the repository README.
 
 ## Configuring
 

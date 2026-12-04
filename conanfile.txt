@@ -1,13 +1,15 @@
-# Conan dependency set for Linux x86_64, macOS arm64 and Windows.
+# Conan dependency set for the Windows (msvc) build.
 #
 # ConanCenter's default is shared=False, so its binaries are the static
 # archives this project wants: they link into one self-contained executable
 # without compiling gRPC's submodule tree (Abseil, protobuf, BoringSSL, re2,
 # c-ares) from source on every build.
 #
-# Linux aarch64 is the exception and still uses cmake/bundled_deps.cmake:
-# ConanCenter publishes no aarch64 Linux binaries at all, so every package
-# there would build from source, which is what this file exists to avoid.
+# Linux (x86_64 and aarch64) and macOS do not use this file: they build their
+# dependencies from pinned source with cmake/bundled_deps.cmake, in CI and for
+# the published wheels. ConanCenter's Linux binaries need a newer libstdc++
+# than manylinux provides, its macOS binaries would force a macOS 14 floor, and
+# it publishes no aarch64 Linux binaries at all; see publish.yml.
 #
 # Homebrew and conda were both evaluated and neither works. Homebrew ships
 # gRPC, Drogon, Abseil and jsoncpp as shared libraries only, with no .a at
@@ -15,8 +17,20 @@
 #
 # This changes nothing about how the project is built: cmake/deps.cmake already
 # locates everything through find_package(... CONFIG), and Conan's CMakeDeps
-# generator emits exactly those package config files. Windows therefore takes
-# the same unbundled code path as the other two platforms.
+# generator emits exactly those package config files. Windows therefore needs no
+# platform-specific dependency lookup, only a different source for the packages.
+#
+# conan.lock freezes the whole resolved graph, transitive dependencies and
+# recipe revisions included, for both the host and build contexts. Without it,
+# anything ConanCenter publishes can change what CI resolves: a new zlib/1.4
+# once silently changed the package_id of grpc, protobuf and trantor, so none
+# of them had a prebuilt binary any more. CI passes --lockfile=conan.lock, so
+# a change here that the lockfile does not cover fails instead of floating.
+# After changing [requires], [tool_requires] or the profile, regenerate it:
+#
+#   conan lock create . -pr:a=conan/profiles/windows-msvc --lockfile-out=conan.lock
+#
+# then run the `conan graph info` check below before committing both.
 #
 # Every version here is pinned to one ConanCenter publishes a msvc binary for,
 # which is narrower than "a version that exists". Recipes are indexed for far

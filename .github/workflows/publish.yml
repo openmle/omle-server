@@ -8,7 +8,7 @@ name: Publish omle-server
 #   * One wheel per PLATFORM, not per interpreter. omle-runtime needs
 #     cp310…cp314 wheels because its extension is imported and bound to the
 #     CPython ABI; omle_server is exec'd by a console script, so `py3-none-<plat>`
-#     serves every supported Python. Three wheels here versus twenty there.
+#     serves every supported Python. Four wheels here versus twenty there.
 #
 #   * The Linux and macOS wheels are built with OMLE_SERVER_BUNDLE_DEPS=ON.
 #     Without it the binary needs gRPC, Abseil, protobuf and Drogon installed
@@ -29,30 +29,32 @@ name: Publish omle-server
 #     ubuntu-latest), which PyPI rejects and almost no deployment target
 #     matches. This is the same baseline omle-runtime's wheels use.
 #
-# Every row takes its dependencies from ConanCenter rather than building them.
-# Its default is shared=False, so those are the same static archives
-# cmake/bundled_deps.cmake would produce, linked into the same self-contained
-# executable without compiling gRPC's submodule tree to get them. See
-# conanfile.txt and conan/profiles/.
+# Only the Windows row takes its dependencies from ConanCenter. Its default is
+# shared=False, so those are the same static archives cmake/bundled_deps.cmake
+# would produce, linked into the same self-contained executable without
+# compiling gRPC's submodule tree to get them. See conanfile.txt and
+# conan/profiles/. The Linux and macOS rows cannot use ConanCenter's binaries
+# (see the notes on their matrix rows) and build from pinned source instead.
 #
 # OpenSSL is the exception, and stays dynamic on every platform that has a
-# system copy: the Linux and macOS profiles declare it platform-provided, so
-# Conan neither downloads nor ships it and the binary links the system library
-# — which is what the --exclude flags below keep out of the wheel, and what
-# keeps a crypto library out of a release-only patch cycle. Windows has no
-# system OpenSSL, so there it is statically linked and that one wheel does
-# carry crypto frozen at build time.
+# system copy: the Linux rows link EPEL's openssl3 from the manylinux image
+# and the macOS row links Homebrew's openssl@3, both found through
+# find_package rather than built — which is what the --exclude flags below
+# keep out of the wheel, and what keeps a crypto library out of a
+# release-only patch cycle. Windows has no system OpenSSL, so there it comes
+# statically linked from ConanCenter and that one wheel does carry crypto
+# frozen at build time.
 #
 # Homebrew and conda were evaluated as sources of prebuilt static libraries and
 # neither works: Homebrew ships gRPC, Drogon, Abseil and jsoncpp as shared
 # libraries with no .a at all, and conda-forge has no Drogon on any channel.
 #
-# Linux aarch64 is not built. ConanCenter publishes no aarch64 Linux binaries
-# for any of these packages, so that row would have had to compile all of them
-# from source. Anyone on aarch64 installs from source instead.
+# Linux aarch64 is built the same way as Linux x86_64: bundled, from pinned
+# source, inside manylinux_2_28. ConanCenter publishes no aarch64 Linux
+# binaries, but neither Linux row uses them (see the matrix), so that costs
+# nothing extra. It runs on a native arm64 runner, not under QEMU, which would
+# make compiling gRPC's submodule tree impractically slow.
 #
-# Note that with no bundled row left, cmake/bundled_deps.cmake is no longer
-# exercised by CI on any platform, here or in test.yml.
 
 on:
   workflow_dispatch:
@@ -159,7 +161,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The one bundled row, and it has to be.
+          # Linux is bundled, and has to be.
           #
           # ConanCenter builds its Linux binaries with gcc 13, so they require
           # GLIBCXX_3.4.32 and GLIBC_2.34. No manylinux image provides the
@@ -175,6 +177,17 @@ jobs:
           - os: ubuntu-latest
             target: linux-x86_64
             container: quay.io/pypa/manylinux_2_28_x86_64
+            plat: manylinux_2_28_x86_64
+            bundled: "ON"
+            profile: ""
+            conan_build: ""
+          # Same build as linux-x86_64, on a native arm64 runner. Free arm64
+          # runners are public-repository only; drop this row if that does
+          # not apply, at the cost of the aarch64 wheel.
+          - os: ubuntu-24.04-arm
+            target: linux-aarch64
+            container: quay.io/pypa/manylinux_2_28_aarch64
+            plat: manylinux_2_28_aarch64
             bundled: "ON"
             profile: ""
             conan_build: ""
@@ -217,20 +230,12 @@ jobs:
           ref: ${{ needs.resolve-sibling-refs.outputs.omle_ref }}
           path: omle
 
-      # Only the toolchain and the two libraries the bundled build still links
-      # externally. gRPC, Abseil, protobuf, Drogon and simdjson are compiled
-      # from pinned source by cmake/bundled_deps.cmake and must NOT be
-      # installed here — a system copy is exactly what that file exists to
-      # avoid.
+      # Only the toolchain and the three libraries the bundled build still
+      # resolves against the system; see the notes inside the step.
       - name: Install the toolchain (manylinux)
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          # jsoncpp is NOT installed: bundled_deps.cmake vendors it, and a
-          # system copy is what it exists to avoid. libuuid and zlib are needed
-          # because Drogon's own CMakeLists calls find_package(UUID REQUIRED)
-          # and find_package(ZLIB REQUIRED) on Linux — it builds from source
-          # here but still resolves those two against the system.
           # openssl, uuid and zlib: the three libraries the bundled build still
           # resolves against the system. gRPC, Abseil, protobuf, Drogon,
           # jsoncpp and simdjson are compiled from pinned source by
@@ -275,9 +280,7 @@ jobs:
           #   /usr/bin/python3                     3.12.14, no pip
           #   /opt/python/cp312-cp312/bin/python3  3.12.14, pip 26.2.1
           #
-          # Doing this here rather than in the Conan step keeps
-          # `python3 -m pip install conan` identical on all three platforms,
-          # and gives the wheel build below a modern python too.
+          # The wheel build below needs pip, so it has to be one of these.
           PYBIN=$(ls -d /opt/python/cp312-cp312/bin 2>/dev/null || true)
           if [ -z "$PYBIN" ]; then
             # Excludes the free-threaded cp3XXt builds, which sort last and
@@ -295,8 +298,9 @@ jobs:
 
       - name: Install the toolchain (macOS)
         if: runner.os == 'macOS'
-        # OpenSSL is platform-provided by the Conan profile, so Homebrew's copy
-        # is what the binary links and delocate excludes from the wheel.
+        # macOS is bundled, so OpenSSL is the system dependency here: Homebrew's
+        # openssl@3 is what the binary links and delocate excludes from the
+        # wheel.
         run: brew install cmake ninja openssl@3
 
       # Not for Linux: the manylinux container supplies its own interpreters.
@@ -309,14 +313,15 @@ jobs:
       # prebuilt msvc binaries, statically linked, so the executable is still
       # self-contained. -pr:a applies the pinned profile to the host and build
       # contexts: [tool_requires] resolves in the latter, and settings passed
-      # with -s reach only the former. --build=never fails fast if a binary is
-      # ever absent rather than silently building gRPC from source.
+      # with -s reach only the former. --build is "missing:drogon/*" (see the
+      # matrix): drogon alone is built from source, and the check below fails
+      # fast if anything expensive ever stops resolving to a prebuilt binary.
       - name: Cache the Conan package cache
         if: matrix.bundled == 'OFF'
         uses: actions/cache@v4
         with:
           path: ~/.conan2/p
-          key: conan-${{ matrix.profile }}-${{ hashFiles('omle-server/conanfile.txt', format('omle-server/conan/profiles/{0}', matrix.profile)) }}
+          key: conan-${{ matrix.profile }}-${{ hashFiles('omle-server/conanfile.txt', 'omle-server/conan.lock', format('omle-server/conan/profiles/{0}', matrix.profile)) }}
 
       - name: Install dependencies (Conan)
         if: matrix.bundled == 'OFF'
@@ -327,12 +332,13 @@ jobs:
           conan install . \
             --output-folder=build/conan \
             --build=${{ matrix.conan_build }} \
+            --lockfile=conan.lock \
             -pr:a=conan/profiles/${{ matrix.profile }}
 
-          # --build=missing is necessary here (OpenSSL has no prebuilt shared
-          # variant) but it is also silent: if the runner's compiler ever stops
-          # matching the profile, every package_id changes and Conan quietly
-          # compiles the whole graph — gRPC, Abseil, protobuf, boost — turning a
+          # --build=missing:drogon/* is necessary here (ConanCenter has no msvc
+          # binary for the pinned drogon), but a wider pattern would be silent:
+          # if the runner's compiler ever stops matching the profile, every
+          # package_id changes and Conan quietly compiles the whole graph — gRPC, Abseil, protobuf, boost — turning a
           # three-minute job into an hour-long one that still passes.
           #
           # So the expensive packages are asserted to have come prebuilt. This
@@ -342,7 +348,8 @@ jobs:
           # platform, but the heredoc below is interpreted by native Windows
           # Python, which reads an absolute "/tmp/..." as C:\tmp\... and not
           # as git-bash's /tmp. The redirect succeeded and the open() failed.
-          conan graph info . -pr:a=conan/profiles/${{ matrix.profile }} \
+          conan graph info . --lockfile=conan.lock \
+            -pr:a=conan/profiles/${{ matrix.profile }} \
             --format=json > build/conan-graph.json
           python3 - <<'PYEOF'
           import json
@@ -374,7 +381,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: omle-server/build/_deps
-          key: deps-${{ runner.os }}-${{ hashFiles('omle-server/cmake/bundled_deps.cmake') }}
+          key: deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('omle-server/cmake/bundled_deps.cmake') }}
 
       - name: Build the self-contained binary
         working-directory: omle-server
@@ -534,7 +541,7 @@ jobs:
         run: |
           python3 -m pip install auditwheel
           auditwheel repair dist/*.whl -w wheelhouse/ \
-            --plat manylinux_2_28_x86_64 \
+            --plat ${{ matrix.plat }} \
             --exclude libssl.so.3 --exclude libcrypto.so.3
 
       - name: Repair the wheel (macOS)
