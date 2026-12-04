@@ -20,6 +20,18 @@
 # generator emits exactly those package config files. Windows therefore needs no
 # platform-specific dependency lookup, only a different source for the packages.
 #
+# conan.lock freezes the whole resolved graph, transitive dependencies and
+# recipe revisions included, for both the host and build contexts. Without it,
+# anything ConanCenter publishes can change what CI resolves: a new zlib/1.4
+# once silently changed the package_id of grpc, protobuf and trantor, so none
+# of them had a prebuilt binary any more. CI passes --lockfile=conan.lock, so
+# a change here that the lockfile does not cover fails instead of floating.
+# After changing [requires], [tool_requires] or the profile, regenerate it:
+#
+#   conan lock create . -pr:a=conan/profiles/windows-msvc --lockfile-out=conan.lock
+#
+# then run the `conan graph info` check below before committing both.
+#
 # Every version here is pinned to one ConanCenter publishes a msvc binary for,
 # which is narrower than "a version that exists". Recipes are indexed for far
 # more configurations than are actually built, and a pin without a binary is

@@ -25,8 +25,8 @@ cut off from the operating system's security updates and patchable only by
 cutting a new release. Every current distribution ships it (`libssl3` on
 Debian/Ubuntu, `openssl-libs` on Fedora/RHEL, `openssl@3` on Homebrew).
 
-Wheels cover linux-x86_64, macos-arm64 and windows-x86_64; anything else builds
-from source.
+Wheels cover linux-x86_64, linux-aarch64, macos-arm64 and windows-x86_64;
+anything else builds from source.
 
 ---
 
@@ -200,8 +200,8 @@ docker build -f docker/Dockerfile \
 The base is Debian 12, chosen for two reasons rather than habit. It ships
 OpenSSL 3, so the `libssl.so.3` the binary records as a dependency resolves —
 an OpenSSL 1.1 base would leave it unsatisfiable. And it is glibc, matching what
-CI actually tests: the Linux job builds on `ubuntu-latest` and the wheels come
-out of manylinux. An Alpine image would be roughly 65 MB smaller but would
+CI actually tests: the Linux jobs build on `ubuntu-latest` and `ubuntu-24.04-arm`,
+and the wheels come out of manylinux. An Alpine image would be roughly 65 MB smaller but would
 recompile every dependency against musl, which nothing here exercises, for a
 saving that is modest beside a ~22 MB statically linked executable.
 

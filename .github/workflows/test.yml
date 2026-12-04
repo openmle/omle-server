@@ -237,7 +237,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.conan2/p
-          key: conan-${{ matrix.profile }}-${{ hashFiles('omle-server/conanfile.txt', format('omle-server/conan/profiles/{0}', matrix.profile)) }}
+          key: conan-${{ matrix.profile }}-${{ hashFiles('omle-server/conanfile.txt', 'omle-server/conan.lock', format('omle-server/conan/profiles/{0}', matrix.profile)) }}
 
       - name: Install dependencies (Conan)
         if: matrix.bundled == 'OFF'
@@ -263,12 +263,13 @@ jobs:
           conan install . \
             --output-folder=build/conan \
             --build=${{ matrix.conan_build }} \
+            --lockfile=conan.lock \
             -pr:a=conan/profiles/${{ matrix.profile }}
 
-          # --build=missing is necessary here (OpenSSL has no prebuilt shared
-          # variant) but it is also silent: if the runner's compiler ever stops
-          # matching the profile, every package_id changes and Conan quietly
-          # compiles the whole graph — gRPC, Abseil, protobuf, boost — turning a
+          # --build=missing:drogon/* is necessary here (ConanCenter has no msvc
+          # binary for the pinned drogon), but a wider pattern would be silent:
+          # if the runner's compiler ever stops matching the profile, every
+          # package_id changes and Conan quietly compiles the whole graph — gRPC, Abseil, protobuf, boost — turning a
           # three-minute job into an hour-long one that still passes.
           #
           # So the expensive packages are asserted to have come prebuilt. This
@@ -278,7 +279,8 @@ jobs:
           # platform, but the heredoc below is interpreted by native Windows
           # Python, which reads an absolute "/tmp/..." as C:\tmp\... and not
           # as git-bash's /tmp. The redirect succeeded and the open() failed.
-          conan graph info . -pr:a=conan/profiles/${{ matrix.profile }} \
+          conan graph info . --lockfile=conan.lock \
+            -pr:a=conan/profiles/${{ matrix.profile }} \
             --format=json > build/conan-graph.json
           python3 - <<'PYEOF'
           import json
