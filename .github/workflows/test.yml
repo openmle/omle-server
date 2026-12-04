@@ -158,6 +158,13 @@ jobs:
             profile: ""
             conan_build: ""
             label: ubuntu x86_64 / bundled
+          # Matches publish.yml's linux-aarch64 wheel. Free arm64 runners are
+          # public-repository only.
+          - os: ubuntu-24.04-arm
+            bundled: "ON"
+            profile: ""
+            conan_build: ""
+            label: ubuntu arm64 / bundled
           # macOS is bundled so the wheel matches omle-runtime's reach.
           # ConanCenter's macOS arm64 binaries are all built with minos 14.0,
           # so anything linking them inherits a macOS 14 floor, while
@@ -303,7 +310,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: omle-server/build/_deps
-          key: deps-${{ runner.os }}-${{ hashFiles('omle-server/cmake/bundled_deps.cmake') }}
+          key: deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('omle-server/cmake/bundled_deps.cmake') }}
 
       - name: Configure
         working-directory: omle-server
