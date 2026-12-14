@@ -29,6 +29,7 @@ namespace omle_server {
 
 ServerConfig ServerConfig::from_file(const std::string& path) {
   ServerConfig cfg;
+  cfg.server_version = OMLE_SERVER_VERSION;
   std::ifstream f(path);
   if (!f.is_open()) {
     std::cerr << "[Config] " << path << " not found — using defaults\n";
@@ -55,7 +56,10 @@ ServerConfig ServerConfig::from_file(const std::string& path) {
       cfg.inference_timeout_ms = j["inference_timeout_ms"];
     if (j.contains("log_level")) cfg.log_level = j["log_level"];
     if (j.contains("server_name")) cfg.server_name = j["server_name"];
-    if (j.contains("server_version")) cfg.server_version = j["server_version"];
+    // An override only; absent or empty keeps the build's version.
+    if (j.contains("server_version") &&
+        !j["server_version"].get<std::string>().empty())
+      cfg.server_version = j["server_version"];
     if (j.contains("model_configs")) {
       for (auto& [mname, mv] : j["model_configs"].items()) {
         ModelBatchConfig mc;
@@ -112,7 +116,8 @@ std::string as_version(const std::string& ref) {
 void print_version(std::ostream& os) {
   os << OMLE_SERVER_VERSION
      << " (built on omle=" << as_version(OMLE_SERVER_OMLE_REF)
-     << ", runtime=" << as_version(OMLE_SERVER_OMLE_RUNTIME_REF) << ")\n";
+     << ", runtime=" << as_version(OMLE_SERVER_OMLE_RUNTIME_REF)
+     << ", reads OMLE format " << omle::rt::format_version() << ")\n";
 }
 
 void print_help(std::ostream& os) {
@@ -186,7 +191,6 @@ json to_json(const omle_server::ServerConfig& cfg) {
   j["inference_timeout_ms"] = cfg.inference_timeout_ms;
   j["log_level"] = cfg.log_level;
   j["server_name"] = cfg.server_name;
-  j["server_version"] = cfg.server_version;
   // An empty object, not an example: a generated file should start a server
   // that works, and per-model overrides naming models the user does not have
   // would only be noise to delete.

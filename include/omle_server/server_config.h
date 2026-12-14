@@ -38,7 +38,9 @@ struct ServerConfig {
   // Misc
   std::string log_level = "info";
   std::string server_name = "omle-server";
-  std::string server_version = "0.1.0";
+  // Reported in server metadata. Empty means the build's own version
+  // (OMLE_SERVER_VERSION, from the git tag); set it only to override that.
+  std::string server_version;
 
   static ServerConfig from_file(const std::string& path);
 };

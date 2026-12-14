@@ -200,9 +200,12 @@ jobs:
           repository: openmle/omle
           path: omle
 
+      # The newest supported Python. The wheel is py3-none, so the server
+      # itself does not care, but this is the interpreter the REST and gRPC
+      # integration tests below run under.
       - uses: actions/setup-python@v5.6.0
         with:
-          python-version: "3.12"
+          python-version: "3.15"
 
       # Only the toolchain and the three libraries the bundled build still
       # resolves against the system. gRPC, Abseil, protobuf, Drogon, jsoncpp

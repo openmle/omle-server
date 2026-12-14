@@ -6,9 +6,9 @@ name: Publish omle-server
 # the whole workflow:
 #
 #   * One wheel per PLATFORM, not per interpreter. omle-runtime needs
-#     cp310…cp314 wheels because its extension is imported and bound to the
+#     cp310…cp315 wheels because its extension is imported and bound to the
 #     CPython ABI; omle_server is exec'd by a console script, so `py3-none-<plat>`
-#     serves every supported Python. Four wheels here versus twenty there.
+#     serves every supported Python. Four wheels here versus twenty-four there.
 #
 #   * The Linux and macOS wheels are built with OMLE_SERVER_BUNDLE_DEPS=ON.
 #     Without it the binary needs gRPC, Abseil, protobuf and Drogon installed
