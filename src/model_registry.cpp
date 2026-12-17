@@ -9,6 +9,17 @@ namespace omle_server {
 
 namespace {
 
+// The runtime's advisories on a model, usually none: chiefly one declaring an
+// OMLE format version this runtime does not read (omle::rt::format_version())
+// with no verification cases to show it still scores correctly. It is served
+// anyway, so say so where an operator will see it.
+void log_load_warnings(const std::string& name, const std::string& version,
+                       const omle::rt::Model& model) {
+  for (const auto& w : model.warnings())
+    std::cerr << "[ModelRegistry] Warning: " << name << " v" << version << ": "
+              << w << "\n";
+}
+
 // Returns true and fills name/version if path matches
 // <root>/<name>/<ver>/model.omle
 bool parse_versioned(const fs::path& root, const fs::path& p, std::string& name,
@@ -49,6 +60,7 @@ omle::rt::StatusOr<std::unique_ptr<ModelRegistry>> ModelRegistry::load_file(
   }
 
   const std::string name = fs::path(model_path).stem().string();
+  log_load_warnings(name, "1", **model);
   auto registry = std::unique_ptr<ModelRegistry>(new ModelRegistry());
   registry->models_[name]["1"] = std::move(*model);
   std::cout << "[ModelRegistry] Loaded " << name << " v1 from \"" << model_path
@@ -95,6 +107,7 @@ omle::rt::StatusOr<std::unique_ptr<ModelRegistry>> ModelRegistry::load(
       continue;
     }
 
+    log_load_warnings(name, version, **result);
     registry->models_[name][version] = std::move(*result);
     std::cout << "[ModelRegistry] Loaded " << name << " v" << version
               << " from " << p << "\n";

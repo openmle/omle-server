@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(omle_server VERSION 0.1.0 LANGUAGES CXX)
+project(omle_server LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -64,6 +64,20 @@ if(OMLE_SERVER_BUNDLE_DEPS)
     include(cmake/bundled_deps.cmake)
 endif()
 
+# Configure the bundled dependencies and nothing else, so they can be built
+# before omle-runtime and the server sources exist. docker/Dockerfile builds
+# them in a layer of their own this way, which a change to either then leaves
+# cached; it reconfigures the same build tree with this OFF afterwards.
+option(OMLE_SERVER_DEPS_ONLY
+    "Configure only the bundled dependencies (needs OMLE_SERVER_BUNDLE_DEPS)" OFF)
+if(OMLE_SERVER_DEPS_ONLY)
+    if(NOT OMLE_SERVER_BUNDLE_DEPS)
+        message(FATAL_ERROR "OMLE_SERVER_DEPS_ONLY needs OMLE_SERVER_BUNDLE_DEPS=ON")
+    endif()
+    message(STATUS "Dependencies only  : omle-runtime and the server not configured")
+    return()
+endif()
+
 # ── omle-runtime ───────────────────────────────────────────────────────────
 set(OMLE_RUNTIME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../omle-runtime"
     CACHE PATH "Path to omle-runtime source directory")
@@ -121,6 +135,30 @@ set(OMLE_SERVER_OMLE_RUNTIME_REF "unknown" CACHE STRING
     "omle-runtime ref this binary is built against, for --version")
 set(OMLE_SERVER_OMLE_REF "unknown" CACHE STRING
     "omle ref this binary is built against, for --version")
+
+# The server's own version, from the git tag as setuptools-scm takes the wheel's:
+# "v0.6.0" reads as 0.6.0, a later commit as 0.6.0-3-gabc1234, and a tree with
+# no tag as 0.0.0+unknown. Never a literal here, which would drift from the tag.
+# -DOMLE_SERVER_VERSION=... overrides it.
+set(OMLE_SERVER_VERSION "" CACHE STRING
+    "Version omle-server reports; empty = from git describe")
+if(OMLE_SERVER_VERSION)
+  set(OMLE_SERVER_VERSION_STRING "${OMLE_SERVER_VERSION}")
+else()
+  execute_process(
+    COMMAND git describe --tags --match "v[0-9]*" --dirty
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    OUTPUT_VARIABLE _omle_server_describe
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    RESULT_VARIABLE _omle_server_describe_rc
+    ERROR_QUIET)
+  if(_omle_server_describe_rc EQUAL 0 AND _omle_server_describe MATCHES "^v[0-9]")
+    string(REGEX REPLACE "^v" "" OMLE_SERVER_VERSION_STRING "${_omle_server_describe}")
+  else()
+    set(OMLE_SERVER_VERSION_STRING "0.0.0+unknown")
+  endif()
+endif()
+message(STATUS "omle-server version: ${OMLE_SERVER_VERSION_STRING}")
 
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_info.h.in"

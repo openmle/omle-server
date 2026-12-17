@@ -9,6 +9,6 @@
 // "unknown" is the honest answer for a local build that did not pass them.
 #pragma once
 
-#define OMLE_SERVER_VERSION "@PROJECT_VERSION@"
+#define OMLE_SERVER_VERSION "@OMLE_SERVER_VERSION_STRING@"
 #define OMLE_SERVER_OMLE_RUNTIME_REF "@OMLE_SERVER_OMLE_RUNTIME_REF@"
 #define OMLE_SERVER_OMLE_REF "@OMLE_SERVER_OMLE_REF@"

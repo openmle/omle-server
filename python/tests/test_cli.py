@@ -18,7 +18,7 @@ import subprocess
 
 import pytest
 
-# 0.1.0 (built on omle=0.1.1, runtime=0.2.0)
+# 0.6.0 (built on omle=0.2.0, runtime=0.5.4, reads OMLE format 0.2.0)
 #
 # One line, the server's own version first, then each sibling. The refs are
 # matched loosely on purpose: what they contain depends on how the binary was
@@ -26,7 +26,8 @@ import pytest
 # plain local build — and the test should pin the shape, not the build.
 VERSION_RE = re.compile(
     r"^(?P<version>\d+\.\d+\.\d+\S*) "
-    r"\(built on omle=(?P<omle>[^,]+), runtime=(?P<runtime>[^)]+)\)$"
+    r"\(built on omle=(?P<omle>[^,]+), runtime=(?P<runtime>[^,)]+), "
+    r"reads OMLE format (?P<format>\d+\.\d+\.\d+)\)$"
 )
 
 
@@ -44,6 +45,18 @@ def test_version_matches_the_documented_format(server_binary):
     assert m, f"output does not match the documented format: {r.stdout!r}"
     assert m.group("omle"), "the omle ref is empty"
     assert m.group("runtime"), "the runtime ref is empty"
+
+
+def test_version_reports_the_format_the_runtime_reads(server_binary):
+    """The format comes from the runtime it is built on, which takes it from
+    omle.proto's header; checked against that header when omle is alongside."""
+    m = VERSION_RE.match(_run(server_binary, "--version").stdout.strip())
+    assert m
+    proto = pathlib.Path(__file__).resolve().parents[3] / "omle" / "protobuf" / "omle.proto"
+    if not proto.exists():
+        pytest.skip("omle.proto not checked out alongside")
+    stated = re.findall(r"(?m)^// Format version: (\S+)$", proto.read_text())
+    assert stated == [m.group("format")]
 
 
 def test_version_refs_are_versions_not_raw_tags(server_binary):
