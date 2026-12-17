@@ -64,6 +64,20 @@ if(OMLE_SERVER_BUNDLE_DEPS)
     include(cmake/bundled_deps.cmake)
 endif()
 
+# Configure the bundled dependencies and nothing else, so they can be built
+# before omle-runtime and the server sources exist. docker/Dockerfile builds
+# them in a layer of their own this way, which a change to either then leaves
+# cached; it reconfigures the same build tree with this OFF afterwards.
+option(OMLE_SERVER_DEPS_ONLY
+    "Configure only the bundled dependencies (needs OMLE_SERVER_BUNDLE_DEPS)" OFF)
+if(OMLE_SERVER_DEPS_ONLY)
+    if(NOT OMLE_SERVER_BUNDLE_DEPS)
+        message(FATAL_ERROR "OMLE_SERVER_DEPS_ONLY needs OMLE_SERVER_BUNDLE_DEPS=ON")
+    endif()
+    message(STATUS "Dependencies only  : omle-runtime and the server not configured")
+    return()
+endif()
+
 # ── omle-runtime ───────────────────────────────────────────────────────────
 set(OMLE_RUNTIME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../omle-runtime"
     CACHE PATH "Path to omle-runtime source directory")

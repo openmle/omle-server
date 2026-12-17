@@ -159,8 +159,14 @@ To build it yourself — from the repository root, since the context has to cont
 the sources, hence `-f` rather than `cd docker`:
 
 ```bash
-docker build -f docker/Dockerfile -t omle-server .
+docker build -f docker/Dockerfile \
+    --build-arg OMLE_RUNTIME_REF=v0.5.5 \
+    --build-arg OMLE_REF=v0.5.2 \
+    -t omle-server .
 ```
+
+The two refs are required: the releases of `omle-runtime` and `omle` to build
+against (see below).
 
 `/models` is where the server looks by default. Flags go after the image name,
 since the entrypoint is the binary itself:
@@ -186,15 +192,15 @@ resulting executable and three libraries, nothing else.
 
 It needs `omle-runtime` and `omle` as well, since this project's CMake adds the
 former as a subproject and the former generates `omle.pb.cc` from the latter's
-schema. The Dockerfile clones both itself, at the refs `.github/workflows/
-publish.yml` pins, so no sibling checkouts are required. Override them to test a
-different pairing:
+schema. The Dockerfile fetches both itself, at the refs you pass, so no sibling
+checkouts are required. Use their latest releases, which is what CI and
+`.github/workflows/publish.yml` build against; the Dockerfile has no default,
+since it cannot look a release up and a fixed one would go stale. The latest
+tags:
 
 ```bash
-docker build -f docker/Dockerfile \
-    --build-arg OMLE_RUNTIME_REF=v0.1.0-rc11 \
-    --build-arg OMLE_REF=v0.1.1 \
-    -t omle-server .
+git ls-remote --tags --refs --sort=-v:refname https://github.com/openmle/omle-runtime.git 'v*' | head -1
+git ls-remote --tags --refs --sort=-v:refname https://github.com/openmle/omle.git 'v*' | head -1
 ```
 
 The base is Debian 12, chosen for two reasons rather than habit. It ships

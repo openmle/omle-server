@@ -13,11 +13,15 @@
 #
 # The build needs three repositories side by side. omle-server's CMakeLists
 # adds omle-runtime as a subproject, and omle-runtime generates omle.pb.cc from
-# the schema in omle, so both are cloned here. Override the refs to test a
-# different pairing:
+# the schema in omle, so both are fetched here, at the refs passed in. Use
+# their latest releases, as CI and publish.yml do:
 #
 #   docker build -f docker/Dockerfile \
-#       --build-arg OMLE_RUNTIME_REF=v0.1.0 -t omle-server .
+#       --build-arg OMLE_RUNTIME_REF=v0.5.5 --build-arg OMLE_REF=v0.5.2 \
+#       -t omle-server .
+#
+# The latest tags: git ls-remote --tags --refs --sort=-v:refname \
+#   https://github.com/openmle/omle-runtime.git 'v*' | head -1
 #
 # Debian rather than Alpine: the bundled build links the system OpenSSL, and
 # Alpine's musl would also mean rebuilding every dependency against a libc the
@@ -25,24 +29,6 @@
 
 # ── builder ──────────────────────────────────────────────────────────────────
 FROM debian:12-slim AS builder
-
-# Sibling sources default to the tip of their default branch, which is what
-# every other job in test.yml builds against: those check out openmle/omle-runtime
-# and openmle/omle with no `ref:`. Pinning releases here instead would leave the
-# docker job validating a combination nothing else in CI exercises, and would
-# fail outright whenever this repository needs a runtime change that is not yet
-# released.
-#
-# Releases do not use these defaults. publish.yml resolves each sibling to its
-# latest GitHub release in one job and passes the result as a build-arg, the same
-# values it checks the siblings out at for the wheels, so a published image and
-# the wheels shipped beside it come from identical sources.
-#
-# Whatever is used ends up in the binary: these are forwarded to CMake below and
-# reported by `omle-server --version`, so a running container can say what it was
-# built against.
-ARG OMLE_RUNTIME_REF=main
-ARG OMLE_REF=main
 
 # Only the toolchain and the three libraries the bundled build resolves against
 # the system. gRPC, Abseil, protobuf, Drogon, jsoncpp and simdjson are compiled
@@ -57,14 +43,59 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libssl-dev uuid-dev zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 
+WORKDIR /src/omle-server
+
+# The bundled dependencies (gRPC with protobuf and Abseil, Drogon, simdjson),
+# in a layer of their own: they take most of the build's time and change only
+# with cmake/ or this CMakeLists, so a change to the server sources or a moved
+# sibling leaves them cached. OMLE_SERVER_DEPS_ONLY configures them without
+# omle-runtime or the server sources, which are not here yet; the build below
+# reconfigures this same tree with it OFF, and Ninja finds them up to date.
+#
+# Before every ARG below on purpose: a changed ARG value is a cache miss for
+# every RUN after its declaration, used or not, so the sibling refs declared
+# above this layer would rebuild it for every new sibling release.
+COPY CMakeLists.txt /src/omle-server/
+COPY cmake/ /src/omle-server/cmake/
+RUN cmake -S . -B build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DOMLE_SERVER_BUNDLE_DEPS=ON \
+        -DOMLE_SERVER_DEPS_ONLY=ON \
+ && cmake --build build -j "$(nproc)" \
+        --target grpc++ protoc grpc_cpp_plugin drogon simdjson
+
 WORKDIR /src
 
-# Shallow clones of the two siblings, at the pinned refs. Copied before the
-# server sources so a change to this repository does not invalidate them.
-RUN git clone --depth 1 --branch "${OMLE_RUNTIME_REF}" \
-        https://github.com/openmle/omle-runtime.git omle-runtime \
- && git clone --depth 1 --branch "${OMLE_REF}" \
-        https://github.com/openmle/omle.git omle
+# The sibling refs, required: their latest releases (see the top of this file).
+# No default, because a Dockerfile cannot look a release up, and a fixed one
+# would go stale. test.yml and publish.yml resolve the latest releases once and
+# pass them, and checkouts at the same refs, so CI tests what is released.
+#
+# A tag never moves, so the fetch below is cached exactly until the refs change.
+# A branch name would not be: the layer would keep whatever commit it first
+# fetched, which is how the server once failed to compile against a cached
+# omle-runtime older than a function it called.
+#
+# Whatever is used ends up in the binary: these are forwarded to CMake below and
+# reported by `omle-server --version`, so a running container can say what it
+# was built against.
+ARG OMLE_RUNTIME_REF
+ARG OMLE_REF
+
+# Shallow fetches of the two siblings. Before the server sources so a change
+# to this repository does not invalidate them.
+RUN [ -n "${OMLE_RUNTIME_REF}" ] && [ -n "${OMLE_REF}" ] || { \
+        echo "Pass --build-arg OMLE_RUNTIME_REF=<tag> --build-arg OMLE_REF=<tag>:" \
+             "the siblings' latest releases (see the top of docker/Dockerfile)"; \
+        exit 1; } \
+ && fetch() { \
+        git init -q "$1" \
+     && git -C "$1" fetch -q --depth 1 "https://github.com/openmle/$1.git" "$2" \
+     && git -C "$1" checkout -q --detach FETCH_HEAD \
+     && echo "$1: $2 -> $(git -C "$1" rev-parse --short HEAD)"; \
+    } \
+ && fetch omle-runtime "${OMLE_RUNTIME_REF}" \
+ && fetch omle "${OMLE_REF}"
 
 COPY . /src/omle-server
 
@@ -77,6 +108,7 @@ WORKDIR /src/omle-server
 RUN cmake -S . -B build -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
         -DOMLE_SERVER_BUNDLE_DEPS=ON \
+        -DOMLE_SERVER_DEPS_ONLY=OFF \
         -DOMLE_SERVER_OMLE_RUNTIME_REF="${OMLE_RUNTIME_REF}" \
         -DOMLE_SERVER_OMLE_REF="${OMLE_REF}" \
  && cmake --build build --target omle_server -j "$(nproc)"

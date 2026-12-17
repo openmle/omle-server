@@ -2,7 +2,8 @@ name: Tests
 
 # omle-server is the top of the stack: it compiles omle-runtime as a CMake
 # subproject, and omle-runtime in turn reads omle.proto out of the `omle`
-# repository. So every build job checks out all three as siblings —
+# repository. So every build job checks out all three as siblings, the two
+# others at their latest releases (the sibling-refs job below) —
 # CMakeLists.txt resolves OMLE_RUNTIME_DIR as ../omle-runtime, and the Python
 # integration tests resolve their fixture models relative to the same layout
 # (python/tests/conftest.py walks four levels up to the workspace root).
@@ -17,10 +18,10 @@ on:
   pull_request:
     branches: ["**"]
   # Weekly, for the docker job. Its inputs are not only this repository: the
-  # base image, its package versions and the two sibling repositories it clones
-  # at main all move underneath it, so an image that built on Monday can fail on
-  # Friday with nothing here having changed. A push-triggered job, which only
-  # fires on changes to this repository, would never notice.
+  # base image, its package versions and a new release of either sibling all
+  # move underneath it, so an image that built on Monday can fail on Friday
+  # with nothing here having changed. A push-triggered job, which only fires on
+  # changes to this repository, would never notice.
   schedule:
     - cron: "17 5 * * 1"
   # The docker job is otherwise skipped unless image-affecting paths change,
@@ -132,8 +133,61 @@ jobs:
   # ---------------------------------------------------------------------------
   # Build, then the C++ unit tests and the Python REST/gRPC integration tests.
   # ---------------------------------------------------------------------------
+  # ---------------------------------------------------------------------------
+  # The sibling releases every build here uses.
+  #
+  # omle-runtime and omle at their latest GitHub releases, not their default
+  # branches: publish.yml builds releases against the same, so CI tests what
+  # ships, and nothing unreleased in another repository can break this one. A
+  # server change that needs an unreleased runtime change waits for that
+  # release, which a release of this repository would need anyway.
+  #
+  # Resolved once, so every job builds against the same pair even if a sibling
+  # publishes a release while this run is going. To try a sibling branch, put
+  # it in the override below for that change only.
+  # ---------------------------------------------------------------------------
+  sibling-refs:
+    name: Resolve sibling releases
+    runs-on: ubuntu-latest
+    env:
+      OMLE_RUNTIME_REF: ""
+      OMLE_REF: ""
+    outputs:
+      runtime_ref: ${{ steps.refs.outputs.runtime_ref }}
+      omle_ref: ${{ steps.refs.outputs.omle_ref }}
+    steps:
+      - id: refs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # The override when set, else the latest release (GitHub's
+          # /releases/latest, which ignores drafts and pre-releases).
+          resolve() {
+            if [ -n "$2" ]; then echo "$2"; return 0; fi
+            curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/openmle/$1/releases/latest" \
+              | jq -er '.tag_name' \
+              || { echo "::error::could not resolve openmle/$1's latest release" >&2; return 1; }
+          }
+          runtime_ref=$(resolve omle-runtime "$OMLE_RUNTIME_REF")
+          omle_ref=$(resolve omle "$OMLE_REF")
+          echo "omle-runtime: $runtime_ref"
+          echo "omle:         $omle_ref"
+          echo "runtime_ref=$runtime_ref" >> "$GITHUB_OUTPUT"
+          echo "omle_ref=$omle_ref" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Sibling releases"
+            echo
+            echo "| Repository | Ref |"
+            echo "|---|---|"
+            echo "| openmle/omle-runtime | \`$runtime_ref\` |"
+            echo "| openmle/omle | \`$omle_ref\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   build-and-test:
     name: Build and test (${{ matrix.label }})
+    needs: sibling-refs
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -192,12 +246,14 @@ jobs:
       - uses: actions/checkout@v4.2.2
         with:
           repository: openmle/omle-runtime
+          ref: ${{ needs.sibling-refs.outputs.runtime_ref }}
           path: omle-runtime
       # omle-runtime's CMakeLists generates omle.pb.cc from this repository's
       # schema, so it is needed even though nothing here is Python.
       - uses: actions/checkout@v4.2.2
         with:
           repository: openmle/omle
+          ref: ${{ needs.sibling-refs.outputs.omle_ref }}
           path: omle
 
       # The newest supported Python. The wheel is py3-none, so the server
@@ -376,17 +432,12 @@ jobs:
             # a no-op off Windows.
             EXTRA="$EXTRA -DCMAKE_POLICY_DEFAULT_CMP0091=NEW"
           fi
-          # The siblings are checked out at their default branch here, so a branch
-          # name would identify nothing: record the commits instead, so a failing
-          # run says exactly which sibling code it built against.
-          RT_SHA=$(git -C ../omle-runtime rev-parse --short HEAD)
-          OM_SHA=$(git -C ../omle rev-parse --short HEAD)
           cmake -S . -B build $GEN $EXTRA \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SERVER_TESTS=ON \
             -DOMLE_SERVER_BUNDLE_DEPS=${{ matrix.bundled }} \
-            -DOMLE_SERVER_OMLE_RUNTIME_REF="main@$RT_SHA" \
-            -DOMLE_SERVER_OMLE_REF="main@$OM_SHA"
+            -DOMLE_SERVER_OMLE_RUNTIME_REF="${{ needs.sibling-refs.outputs.runtime_ref }}" \
+            -DOMLE_SERVER_OMLE_REF="${{ needs.sibling-refs.outputs.omle_ref }}"
 
       - name: Build
         working-directory: omle-server
@@ -460,7 +511,7 @@ jobs:
   docker:
     name: Docker image
     runs-on: ubuntu-latest
-    needs: changes
+    needs: [changes, sibling-refs]
     # Skipped rather than failed when nothing image-affecting changed, so the
     # job shows as skipped on ordinary pushes and does not gate a merge.
     if: needs.changes.outputs.docker == 'true'
@@ -468,9 +519,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4.2.2
 
-      # The Dockerfile clones omle-runtime and omle itself, at the refs pinned
-      # in its ARGs, so unlike the build-and-test job this one needs no sibling
-      # checkouts.
+      # The Dockerfile fetches omle-runtime and omle itself, at the releases
+      # passed below, so unlike the build-and-test job this one needs no
+      # sibling checkouts.
       - uses: docker/setup-buildx-action@v3
 
       - name: Build
@@ -481,13 +532,15 @@ jobs:
           load: true          # into the local daemon, so the next step can run it
           push: false
           tags: omle-server:ci
+          # Release tags never move, so the layer that fetches the siblings is
+          # cached exactly until either one publishes a new release.
+          build-args: |
+            OMLE_RUNTIME_REF=${{ needs.sibling-refs.outputs.runtime_ref }}
+            OMLE_REF=${{ needs.sibling-refs.outputs.omle_ref }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-          # The Dockerfile clones the siblings at main, and that RUN's text does
-          # not change when main does — so a cached clone layer would be reused
-          # and the weekly canary would re-verify last week's sources. Only the
-          # scheduled run pays for a cold build; path-triggered builds, where
-          # the change under test is in this repository, keep the cache.
+          # The weekly run builds cold, so the base image and its apt packages
+          # are refreshed too; the sibling releases above key their own layer.
           no-cache: ${{ github.event_name == 'schedule' }}
 
       # A build that succeeds and an image that works are different claims. The
