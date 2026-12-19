@@ -207,3 +207,70 @@ TEST(BuildInferResponse, OutputSpecOrderRespected) {
   auto pos_b = json.find("\"b\"");
   EXPECT_LT(pos_a, pos_b) << "spec order not preserved";
 }
+
+// ── Null strings
+// ──────────────────────────────────────────────────────────────
+// A null string is missing, and distinct from "": a JSON null in REST, the
+// "null_indices" parameter (flat positions) in gRPC, whose bytes_contents
+// cannot hold one.
+
+TEST(NullStrings, JsonNullIsANullStringAndEmptyIsNot) {
+  std::string body = R"({
+        "inputs": [{
+            "name": "cats", "datatype": "STRING", "shape": [3, 1],
+            "data": ["a", null, ""]
+        }]
+    })";
+  auto result = OipCodec::parse_infer_request_json(body);
+  ASSERT_TRUE(result.ok()) << result.message();
+  auto& t = (*result)["cats"];
+  EXPECT_FALSE(t.str_is_null(0, 0));
+  EXPECT_TRUE(t.str_is_null(1, 0));
+  EXPECT_FALSE(t.str_is_null(2, 0));
+  EXPECT_EQ(t.str_at(2, 0), "");
+}
+
+TEST(NullStrings, NullOutputIsJsonNull) {
+  std::unordered_map<std::string, omle::rt::Tensor> outputs;
+  auto t = omle::rt::Tensor::strings(1, 2, {"x", ""});
+  t.set_str_null(0, 1);
+  outputs["label"] = std::move(t);
+  std::string json = OipCodec::build_infer_response_json("m", "", outputs, {});
+  EXPECT_NE(json.find(R"(["x",null])"), std::string::npos) << json;
+}
+
+TEST(NullStrings, GrpcNullIndicesRoundTrip) {
+  inference::ModelInferRequest req;
+  auto* in = req.add_inputs();
+  in->set_name("cats");
+  in->set_datatype("STRING");
+  in->add_shape(2);
+  in->add_shape(2);
+  for (const char* s : {"a", "", "", "d"})
+    in->mutable_contents()->add_bytes_contents(s);
+  (*in->mutable_parameters())["null_indices"].set_string_param("2");
+  auto decoded = OipCodec::decode_grpc_request(req);
+  ASSERT_TRUE(decoded.ok()) << decoded.message();
+  auto& t = (*decoded)["cats"];
+  EXPECT_FALSE(t.str_is_null(0, 1));  // "" stays ""
+  EXPECT_TRUE(t.str_is_null(1, 0));
+
+  inference::ModelInferResponse resp;
+  OipCodec::encode_grpc_response("m", "", "", *decoded, {}, &resp);
+  ASSERT_EQ(resp.outputs_size(), 1);
+  const auto& params = resp.outputs(0).parameters();
+  ASSERT_TRUE(params.count("null_indices"));
+  EXPECT_EQ(params.at("null_indices").string_param(), "2");
+}
+
+TEST(NullStrings, GrpcNullIndicesOutOfRangeIsRejected) {
+  inference::ModelInferRequest req;
+  auto* in = req.add_inputs();
+  in->set_name("cats");
+  in->set_datatype("STRING");
+  in->add_shape(1);
+  in->add_shape(1);
+  in->mutable_contents()->add_bytes_contents("a");
+  (*in->mutable_parameters())["null_indices"].set_string_param("1");
+  EXPECT_FALSE(OipCodec::decode_grpc_request(req).ok());
+}

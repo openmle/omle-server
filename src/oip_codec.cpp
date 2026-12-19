@@ -2,6 +2,7 @@
 
 #include <simdjson.h>
 
+#include <cstdlib>
 #include <cstring>
 #include <nlohmann/json.hpp>
 #include <sstream>
@@ -89,16 +90,28 @@ omle::rt::StatusOr<omle::rt::Tensor> tensor_from_json_data(
     simdjson::ondemand::array& data_arr, omle::rt::DataType dtype, int rows,
     int cols) {
   if (dtype == omle::rt::DataType::String) {
+    // A JSON null is a null string (missing), distinct from "".
     std::vector<std::string> strs;
+    std::vector<size_t> nulls;
     for (auto v : data_arr) {
+      bool is_null = false;
+      if (v.is_null().get(is_null) == simdjson::SUCCESS && is_null) {
+        nulls.push_back(strs.size());
+        strs.emplace_back();
+        continue;
+      }
       std::string_view sv;
       if (v.get_string().get(sv) != simdjson::SUCCESS)
         return {omle::rt::ErrorCode::InvalidArgument,
-                "expected string value in data"};
+                "expected string or null value in data"};
       strs.emplace_back(sv);
     }
     resolve_dynamic_dims(rows, cols, (int)strs.size());
-    return omle::rt::Tensor::strings(rows, cols, std::move(strs));
+    auto t = omle::rt::Tensor::strings(rows, cols, std::move(strs));
+    for (size_t k : nulls)
+      if (cols > 0 && static_cast<int>(k / cols) < rows)
+        t.set_str_null(static_cast<int>(k / cols), static_cast<int>(k % cols));
+    return t;
   }
 
   int esz = omle::rt::dtype_size(dtype);
@@ -204,12 +217,55 @@ json tensor_to_json_array(const omle::rt::Tensor& t) {
   json arr = json::array();
   if (t.is_string()) {
     for (int r = 0; r < t.n_rows; ++r)
-      for (int c = 0; c < t.n_cols; ++c) arr.push_back(t.str_at(r, c));
+      for (int c = 0; c < t.n_cols; ++c) {
+        if (t.str_is_null(r, c))
+          arr.push_back(nullptr);
+        else
+          arr.push_back(t.str_at(r, c));
+      }
     return arr;
   }
   for (int r = 0; r < t.n_rows; ++r)
     for (int c = 0; c < t.n_cols; ++c) arr.push_back(t.get(r, c));
   return arr;
+}
+
+// gRPC bytes_contents cannot hold a null, so a STRING tensor's null strings
+// travel in its "null_indices" parameter: their flat (row-major) positions,
+// comma-separated, e.g. "0,3".
+constexpr const char* kNullIndices = "null_indices";
+
+omle::rt::Status apply_null_indices(
+    const google::protobuf::Map<std::string, inference::InferParameter>& params,
+    omle::rt::Tensor& t) {
+  auto it = params.find(kNullIndices);
+  if (it == params.end()) return {};
+  const std::string& list = it->second.string_param();
+  const long long n = static_cast<long long>(t.n_rows) * t.n_cols;
+  std::stringstream ss(list);
+  std::string item;
+  while (std::getline(ss, item, ',')) {
+    if (item.empty()) continue;
+    char* end = nullptr;
+    const long long k = std::strtoll(item.c_str(), &end, 10);
+    if (*end != '\0' || k < 0 || k >= n || t.n_cols <= 0)
+      return {omle::rt::ErrorCode::InvalidArgument,
+              "bad null_indices entry '" + item + "'"};
+    t.set_str_null(static_cast<int>(k / t.n_cols),
+                   static_cast<int>(k % t.n_cols));
+  }
+  return {};
+}
+
+std::string null_indices_of(const omle::rt::Tensor& t) {
+  std::string out;
+  for (int r = 0; r < t.n_rows; ++r)
+    for (int c = 0; c < t.n_cols; ++c)
+      if (t.str_is_null(r, c)) {
+        if (!out.empty()) out += ',';
+        out += std::to_string(static_cast<long long>(r) * t.n_cols + c);
+      }
+  return out;
 }
 
 }  // namespace
@@ -427,7 +483,10 @@ OipCodec::decode_grpc_request(const inference::ModelInferRequest& req) {
         std::vector<std::string> strs(c.bytes_contents().begin(),
                                       c.bytes_contents().end());
         strs.resize(n);
-        result[name] = omle::rt::Tensor::strings(rows, cols, std::move(strs));
+        auto t = omle::rt::Tensor::strings(rows, cols, std::move(strs));
+        if (auto st = apply_null_indices(inp.parameters(), t); !st.ok())
+          return {st.code(), st.message() + " for input '" + name + "'"};
+        result[name] = std::move(t);
       } else {
         // Generic: copy raw bytes from bytes_contents if provided.
         if (!c.bytes_contents().empty()) {
@@ -477,6 +536,9 @@ void OipCodec::encode_grpc_response(
       for (int r = 0; r < t.n_rows; ++r)
         for (int cc = 0; cc < t.n_cols; ++cc)
           c->add_bytes_contents(t.str_at(r, cc));
+      if (t.has_null_strings())
+        (*out->mutable_parameters())[kNullIndices].set_string_param(
+            null_indices_of(t));
     }
   };
 
