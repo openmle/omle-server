@@ -17,7 +17,7 @@
 # their latest releases, as CI and publish.yml do:
 #
 #   docker build -f docker/Dockerfile \
-#       --build-arg OMLE_RUNTIME_REF=v0.5.5 --build-arg OMLE_REF=v0.5.2 \
+#       --build-arg OMLE_RUNTIME_REF=v0.6.0 --build-arg OMLE_REF=v0.6.0 \
 #       -t omle-server .
 #
 # The latest tags: git ls-remote --tags --refs --sort=-v:refname \

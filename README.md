@@ -139,6 +139,16 @@ Response:
 }
 ```
 
+### Null strings
+
+A null string is a missing value, distinct from `""`, which is an ordinary
+value. Over REST a `STRING` tensor's `data` may hold JSON `null`, in a request
+and in a response. gRPC's `bytes_contents` cannot hold a null, so a `STRING`
+tensor lists its nulls in the `null_indices` string parameter of the input or
+output tensor: their positions in row-major order, comma-separated (`"0,3"`).
+Their entries in `bytes_contents` are empty. A response carries the parameter
+only when an output has a null.
+
 ---
 
 ## Docker
@@ -160,13 +170,15 @@ the sources, hence `-f` rather than `cd docker`:
 
 ```bash
 docker build -f docker/Dockerfile \
-    --build-arg OMLE_RUNTIME_REF=v0.5.5 \
-    --build-arg OMLE_REF=v0.5.2 \
+    --build-arg OMLE_RUNTIME_REF=v0.6.0 \
+    --build-arg OMLE_REF=v0.6.0 \
     -t omle-server .
 ```
 
 The two refs are required: the releases of `omle-runtime` and `omle` to build
-against (see below).
+against (see below). They must share a MINOR: before 1.0 a runtime reads one
+OMLE format MINOR only, the one `omle` defines (0.6.x with 0.6.x), and the
+server serves only models of that format.
 
 `/models` is where the server looks by default. Flags go after the image name,
 since the entrypoint is the binary itself:
@@ -373,7 +385,7 @@ cd build_tests && ctest --output-on-failure
 ```
 
 Tests cover:
-- **`test_oip_codec`** — dtype round-trips, JSON request parse (FP32/FP64/STRING/INT64/batch/dynamic-dim), error cases, response serialisation
+- **`test_oip_codec`** — dtype round-trips, JSON request parse (FP32/FP64/STRING/INT64/batch/dynamic-dim), error cases, response serialisation, null strings over REST and gRPC
 - **`test_metrics`** — counters, histograms, Prometheus text format
 - **`test_server_integration`** — starts the server binary, exercises all REST and gRPC endpoints end-to-end (health, metadata, model readiness, inference, Prometheus, gRPC streaming)
 
