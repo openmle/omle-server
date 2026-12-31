@@ -170,15 +170,15 @@ the sources, hence `-f` rather than `cd docker`:
 
 ```bash
 docker build -f docker/Dockerfile \
-    --build-arg OMLE_RUNTIME_REF=v0.6.0 \
-    --build-arg OMLE_REF=v0.6.0 \
+    --build-arg OMLE_RUNTIME_REF=v0.7.0 \
+    --build-arg OMLE_REF=v0.7.0 \
     -t omle-server .
 ```
 
 The two refs are required: the releases of `omle-runtime` and `omle` to build
-against (see below). They must share a MINOR: before 1.0 a runtime reads one
-OMLE format MINOR only, the one `omle` defines (0.6.x with 0.6.x), and the
-server serves only models of that format.
+against (see below). They must share a MINOR (0.7.x with 0.7.x): the runtime is
+built against the `omle.proto` that `omle` defines, and the server serves
+models of that format and of older ones back to 0.6.
 
 `/models` is where the server looks by default. Flags go after the image name,
 since the entrypoint is the binary itself:

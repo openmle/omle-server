@@ -18,7 +18,7 @@ import subprocess
 
 import pytest
 
-# 0.6.0 (built on omle=0.6.0, runtime=0.6.0, reads OMLE format 0.6.0)
+# 0.7.0 (built on omle=0.7.0, runtime=0.7.0, reads OMLE format 0.7.0)
 #
 # One line, the server's own version first, then each sibling. The refs are
 # matched loosely on purpose: what they contain depends on how the binary was
