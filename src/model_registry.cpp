@@ -9,8 +9,8 @@ namespace omle_server {
 
 namespace {
 
-// The runtime's advisories on a model, usually none: chiefly one declaring an
-// OMLE format version this runtime does not read (omle::rt::format_version())
+// The runtime's advisories on a model, usually none: chiefly one declaring a
+// newer OMLE format MINOR than this runtime reads (omle::rt::format_version())
 // with no verification cases to show it still scores correctly. It is served
 // anyway, so say so where an operator will see it.
 void log_load_warnings(const std::string& name, const std::string& version,
