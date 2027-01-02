@@ -201,6 +201,7 @@ target_link_libraries(omle_server PRIVATE
     ${OMLE_RUNTIME_LINK_TARGET}
     oip_proto
     Drogon::Drogon
+    $<$<PLATFORM_ID:Windows>:ws2_32>
     simdjson::simdjson
     nlohmann_json::nlohmann_json
 )

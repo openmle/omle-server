@@ -12,6 +12,7 @@ print the raw git ref, and no test would notice.
 
 from __future__ import annotations
 
+import json
 import pathlib
 import re
 import subprocess
@@ -99,6 +100,32 @@ def test_help_points_at_version_for_provenance(server_binary):
     assert "built against" in r.stdout, (
         "--help no longer mentions that --version reports the build sources"
     )
+
+
+def test_host_default_and_overrides(server_binary, tmp_path, monkeypatch):
+    config = tmp_path / "server.json"
+    result = _run(server_binary, "init-config", "-o", str(config))
+    assert result.returncode == 0, result.stderr
+    assert json.loads(config.read_text())["host"] == "0.0.0.0"
+
+    # Stop at model loading so we can test configuration without binding ports.
+    args = ["--config", str(config), "--model", str(tmp_path / "missing.omle")]
+    monkeypatch.delenv("OMLE_HOST", raising=False)
+    config.write_text(json.dumps({"host": "invalid-config-host"}))
+    assert "invalid-config-host" in _run(server_binary, *args).stderr
+    monkeypatch.setenv("OMLE_HOST", "invalid-env-host")
+    assert "invalid-env-host" in _run(server_binary, *args).stderr
+    for host in ("localhost", "127.0.0.1", "::1"):
+        result = _run(server_binary, *args, f"--host={host}")
+        assert "missing.omle" in result.stderr
+
+
+@pytest.mark.parametrize("host", ["", "127.0.0.1:8080", "256.1.1.1", "::xyz"])
+def test_rejects_invalid_host(server_binary, tmp_path, host):
+    result = _run(server_binary, "--model", str(tmp_path / "missing.omle"),
+                  "--host", host)
+    assert result.returncode == 2
+    assert "--host" in result.stderr
 
 
 # ── model_dir: absent by default vs absent because you asked for it ───────────
@@ -261,7 +288,7 @@ def test_model_flag_serves_the_file_under_its_stem(server_binary, tmp_path):
 
     rest, grpc = _free_port(), _free_port()
     proc = subprocess.Popen(
-        [str(server_binary), "serve", "--model", str(model),
+        [str(server_binary), "serve", "--host", "127.0.0.1", "--model", str(model),
          "--rest-port", str(rest), "--grpc-port", str(grpc)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
@@ -283,6 +310,14 @@ def test_model_flag_serves_the_file_under_its_stem(server_binary, tmp_path):
         assert r.status_code == 200, "the file's stem should be the model name"
         meta = requests.get(f"{base}/v2/models/quickcheck", timeout=5).json()
         assert meta["name"] == "quickcheck"
+        for port in (rest, grpc):
+            with socket.create_connection(("127.0.0.1", port), timeout=2):
+                pass
+            # An all-interface listener would also accept the second loopback
+            # address on platforms which route the entire 127/8 block.
+            with socket.socket() as probe:
+                probe.settimeout(1)
+                assert probe.connect_ex(("127.0.0.2", port)) != 0
     finally:
         proc.terminate()
         proc.wait(timeout=10)

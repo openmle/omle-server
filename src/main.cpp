@@ -1,3 +1,10 @@
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#endif
+
 #include <drogon/drogon.h>
 
 #include <cctype>
@@ -38,6 +45,10 @@ ServerConfig ServerConfig::from_file(const std::string& path) {
   try {
     json j;
     f >> j;
+    // Reject a malformed host after overrides instead of falling back to all
+    // interfaces when the JSON value has the wrong type.
+    if (j.contains("host"))
+      cfg.host = j["host"].is_string() ? j["host"].get<std::string>() : "";
     if (j.contains("model_dir")) cfg.model_dir = j["model_dir"];
     if (j.contains("rest_port")) cfg.rest_port = j["rest_port"];
     if (j.contains("grpc_port")) cfg.grpc_port = j["grpc_port"];
@@ -138,6 +149,7 @@ Serve options:
       --model-dir PATH       Directory scanned for .omle models
       --model PATH           Serve a single .omle file, named after its
                              stem. Mutually exclusive with --model-dir
+      --host HOST            REST and gRPC bind IP or localhost (default 0.0.0.0)
       --rest-port N          REST listen port
       --grpc-port N          gRPC listen port
       --rest-threads N       REST worker threads (0 = one per core)
@@ -160,6 +172,7 @@ init-config options:
 Environment (overridden by the flags above):
   OMLE_CONFIG                Config file path
   OMLE_MODEL_DIR             Model directory
+  OMLE_HOST                  REST and gRPC bind address
   OMLE_REST_PORT             REST port
   OMLE_GRPC_PORT             gRPC port
   OMLE_REST_THREADS          REST worker threads
@@ -168,6 +181,7 @@ Environment (overridden by the flags above):
   OMLE_LOG_LEVEL             Log level
 
 Examples:
+  omle-server --host 127.0.0.1 --model ./model.omle
   omle-server --model-dir ./models --rest-port 9000
   omle-server init-config -o server.json && omle-server -c server.json
 )";
@@ -179,6 +193,7 @@ Examples:
 json to_json(const omle_server::ServerConfig& cfg) {
   json j;
   j["model_dir"] = cfg.model_dir;
+  j["host"] = cfg.host;
   j["rest_port"] = cfg.rest_port;
   j["grpc_port"] = cfg.grpc_port;
   j["rest_threads"] = cfg.rest_threads;
@@ -263,7 +278,7 @@ int main(int argc, char** argv) {
   // Flags are collected before the config file is read, because --config
   // decides which file that is. They are applied after it, last, so they win.
   struct Overrides {
-    std::optional<std::string> model_dir, model, log_level;
+    std::optional<std::string> model_dir, model, log_level, host;
     std::optional<int> rest_port, grpc_port, rest_threads, grpc_threads,
         model_threads, max_batch_size, batch_timeout_ms, inference_timeout_ms;
     std::optional<bool> batching, verification;
@@ -326,6 +341,9 @@ int main(int argc, char** argv) {
     } else if (is("--log-level")) {
       if (!take_value(argc, argv, argi, arg, "--log-level", &value)) return 2;
       ov.log_level = value;
+    } else if (is("--host")) {
+      if (!take_value(argc, argv, argi, arg, "--host", &value)) return 2;
+      ov.host = value;
     } else if (is("--rest-port")) {
       if (!take_value(argc, argv, argi, arg, "--rest-port", &value) ||
           !parse_int(value, "--rest-port", &number))
@@ -414,6 +432,7 @@ int main(int argc, char** argv) {
   std::optional<std::string> model_file;
   if (const char* v = std::getenv("OMLE_MODEL")) model_file = v;
   env_str("OMLE_LOG_LEVEL", &cfg.log_level);
+  env_str("OMLE_HOST", &cfg.host);
   env_int("OMLE_REST_PORT", &cfg.rest_port);
   env_int("OMLE_GRPC_PORT", &cfg.grpc_port);
   env_int("OMLE_REST_THREADS", &cfg.rest_threads);
@@ -435,6 +454,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   if (ov.log_level) cfg.log_level = *ov.log_level;
+  if (ov.host) cfg.host = *ov.host;
   if (ov.rest_port) cfg.rest_port = *ov.rest_port;
   if (ov.grpc_port) cfg.grpc_port = *ov.grpc_port;
   if (ov.rest_threads) cfg.rest_threads = *ov.rest_threads;
@@ -446,6 +466,19 @@ int main(int argc, char** argv) {
     cfg.inference_timeout_ms = *ov.inference_timeout_ms;
   if (ov.batching) cfg.batching_enabled = *ov.batching;
   if (ov.verification) cfg.run_verification = *ov.verification;
+
+  // Give both listeners the same numeric address, including for localhost.
+  if (cfg.host == "localhost") cfg.host = "127.0.0.1";
+  in_addr ipv4{};
+  in6_addr ipv6{};
+  if (cfg.host.find('\0') != std::string::npos ||
+      (inet_pton(AF_INET, cfg.host.c_str(), &ipv4) != 1 &&
+       inet_pton(AF_INET6, cfg.host.c_str(), &ipv6) != 1)) {
+    std::cerr << "omle-server: --host expects an IPv4 or IPv6 address or "
+                 "localhost, got '"
+              << cfg.host << "'\n";
+    return 2;
+  }
 
   if (model_file)
     std::cout << "[Server] model=" << *model_file;
@@ -514,14 +547,18 @@ int main(int argc, char** argv) {
 
   // Start gRPC server in background.
   auto grpc_server = omle_server::start_grpc_server(registry, batchers, cfg);
+  if (!grpc_server) {
+    std::cerr << "[Server] Failed to start gRPC listener\n";
+    return 1;
+  }
 
   // Register Drogon REST routes.
   omle_server::register_rest_handlers(registry, batchers, cfg);
 
   int threads = cfg.rest_threads > 0 ? cfg.rest_threads
                                      : (int)std::thread::hardware_concurrency();
-  std::cout << "[REST] Listening on port " << cfg.rest_port << " (" << threads
-            << " threads)\n";
+  std::cout << "[REST] Listening on " << cfg.endpoint(cfg.rest_port) << " ("
+            << threads << " threads)\n";
 
   // Drogon builds a 256-way sharded temp tree under its upload path when it
   // starts, and the default path is "uploads" relative to the working
@@ -542,7 +579,7 @@ int main(int argc, char** argv) {
       .setLogLevel(trantor::Logger::kInfo)
       .setThreadNum(threads)
       .setUploadPath(upload_path.string())
-      .addListener("0.0.0.0", cfg.rest_port)
+      .addListener(cfg.host, cfg.rest_port)
       .run();
 
   grpc_server->Shutdown();

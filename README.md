@@ -35,8 +35,16 @@ anything else builds from source.
 ```bash
 omle-server --model-dir /path/to/models --rest-port 8080 --grpc-port 8081
 omle-server --model /path/to/one.omle  # serve a single file
+omle-server --host 127.0.0.1 --model /path/to/one.omle  # local notebook or test
 omle-server --help                     # every flag, with defaults
 ```
+
+Use `--host` to set the bind address for both REST and gRPC. The default
+`0.0.0.0` listens on all IPv4 interfaces. Use `127.0.0.1` or `localhost`
+for local IPv4 access, or `::1` for local IPv6 access. Supply the address
+without a port or brackets. When running inside Docker,
+restrict the published port on the host instead, for example with
+`-p 127.0.0.1:8080:8080`.
 
 `--model` is the short path for checking one model: it serves that file and
 nothing else, named after the file's stem, so `one.omle` answers at
@@ -85,6 +93,7 @@ release accepted it, but `--config` is the documented spelling.
 | `OMLE_CONFIG` | `--config` |
 | `OMLE_MODEL_DIR` | `--model-dir` |
 | `OMLE_MODEL` | `--model` |
+| `OMLE_HOST` | `--host` |
 | `OMLE_REST_PORT` | `--rest-port` |
 | `OMLE_GRPC_PORT` | `--grpc-port` |
 | `OMLE_REST_THREADS` | `--rest-threads` |
@@ -364,6 +373,7 @@ gRPC, which is why CI uses it for Windows.
 | Key | Default | Description |
 |-----|---------|-------------|
 | `model_dir` | `/models` | Directory to scan for `.omle` files |
+| `host` | `0.0.0.0` | IPv4 or IPv6 bind address or `localhost` for REST and gRPC |
 | `rest_port` | `8080` | REST listen port |
 | `grpc_port` | `8081` | gRPC listen port |
 | `rest_threads` | `0` | Drogon I/O threads (0 = auto) |

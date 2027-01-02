@@ -58,6 +58,7 @@ omle-server --config server.json
 |---|---|---|---|
 | `OMLE_CONFIG` | `--config` | `configs/server.json` | config file |
 | `OMLE_MODEL_DIR` | `--model-dir` | `/models` | directory scanned for `.omle` files |
+| `OMLE_HOST` | `--host` | `0.0.0.0` | REST and gRPC bind address (IPv4, IPv6 or `localhost`) |
 | `OMLE_REST_PORT` | `--rest-port` | `8080` | REST listen port |
 | `OMLE_GRPC_PORT` | `--grpc-port` | `8081` | gRPC listen port |
 | `OMLE_REST_THREADS` | `--rest-threads` | one per core | REST workers |

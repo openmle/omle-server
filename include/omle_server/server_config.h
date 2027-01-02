@@ -15,6 +15,7 @@ struct ModelBatchConfig {
 struct ServerConfig {
   // Network
   std::string model_dir = "/models";
+  std::string host = "0.0.0.0";
   int rest_port = 8080;
   int grpc_port = 8081;
   int rest_threads = 0;  // 0 = hardware_concurrency
@@ -41,6 +42,12 @@ struct ServerConfig {
   // Reported in server metadata. Empty means the build's own version
   // (OMLE_SERVER_VERSION, from the git tag); set it only to override that.
   std::string server_version;
+
+  std::string endpoint(int port) const {
+    const auto address =
+        host.find(':') == std::string::npos ? host : "[" + host + "]";
+    return address + ":" + std::to_string(port);
+  }
 
   static ServerConfig from_file(const std::string& path);
 };

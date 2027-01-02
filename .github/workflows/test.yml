@@ -13,20 +13,25 @@ name: Tests
 # the expensive part, and splitting them into separate jobs would pay it twice.
 
 on:
+  # Pushes to main and the release branches, and pull requests into them: a
+  # pull request is tested once, by its pull_request run (its branch's pushes
+  # do not match), on the result of merging it, which "Require branches to be
+  # up to date before merging" makes what main gets.
   push:
-    branches: ["**"]
+    branches: [main, "rel-*"]
   pull_request:
-    branches: ["**"]
-  # Weekly, for the docker job. Its inputs are not only this repository: the
-  # base image, its package versions and a new release of either sibling all
-  # move underneath it, so an image that built on Monday can fail on Friday
-  # with nothing here having changed. A push-triggered job, which only fires on
-  # changes to this repository, would never notice.
-  schedule:
-    - cron: "17 5 * * 1"
-  # The docker job is otherwise skipped unless image-affecting paths change,
-  # which leaves no way to exercise it on demand. This is that way.
+    branches: [main, "rel-*"]
+  # Any other branch on demand (Actions -> Tests -> Run workflow). It builds the
+  # docker job too, from scratch: run it before tagging a release, so a base
+  # image or sibling release that moved underneath it is caught then.
   workflow_dispatch:
+
+# A newer push to a pull request cancels its run in progress, which tests a
+# commit nobody will merge. Runs on main and the release branches queue instead,
+# so every commit there keeps its result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -68,7 +73,7 @@ jobs:
           skip_it() { echo "docker=false" >> "$GITHUB_OUTPUT"; echo "$1"; exit 0; }
 
           case "${{ github.event_name }}" in
-            schedule|workflow_dispatch)
+            workflow_dispatch)
               run_it "event is ${{ github.event_name }} — building unconditionally" ;;
           esac
 
@@ -539,9 +544,10 @@ jobs:
             OMLE_REF=${{ needs.sibling-refs.outputs.omle_ref }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-          # The weekly run builds cold, so the base image and its apt packages
-          # are refreshed too; the sibling releases above key their own layer.
-          no-cache: ${{ github.event_name == 'schedule' }}
+          # A run started by hand builds cold, so the base image and its apt
+          # packages are refreshed too; the sibling releases above key their own
+          # layer.
+          no-cache: ${{ github.event_name == 'workflow_dispatch' }}
 
       # A build that succeeds and an image that works are different claims. The
       # binary is statically linked against everything except OpenSSL and libc,

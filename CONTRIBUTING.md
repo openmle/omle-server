@@ -16,6 +16,18 @@ Scoring itself is done by
 repository links against — a change to *how a model executes* belongs there.
 This repository owns the protocol surface, batching, model registry, and metrics.
 
+The other repositories of the ecosystem. Please open a change against the one
+that owns the code:
+
+| Repository | Owns |
+|---|---|
+| [omle](https://github.com/openmle/omle) | Format, registries, validation, Python SDK |
+| [omle-convert](https://github.com/openmle/omle-convert) | Converters from trained models to `.omle` |
+| [omle-runtime](https://github.com/openmle/omle-runtime) | C++ inference runtime this server scores with, Python/Java bindings |
+| [omle-spark](https://github.com/openmle/omle-spark) | Spark ML transformer that scores OMLE models, from Scala or PySpark |
+| [omle-viewer](https://github.com/openmle/omle-viewer) | Interactive DAG viewer, and [omle.js](https://github.com/openmle/omle-viewer/tree/main/omle.js), the TypeScript loader and execution engine it is built on |
+| [omle-models](https://github.com/openmle/omle-models) | Example models in the OMLE format, the notebooks that export them, and links to open each in the viewer |
+
 ## Getting started
 
 Requires a C++17 compiler, CMake, and these system packages:

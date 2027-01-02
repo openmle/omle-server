@@ -183,13 +183,14 @@ std::unique_ptr<grpc::Server> start_grpc_server(
 
   grpc::ServerBuilder builder;
   builder.SetResourceQuota(rq);
-  builder.AddListeningPort("0.0.0.0:" + std::to_string(cfg.grpc_port),
-                           grpc::InsecureServerCredentials());
+  const auto address = cfg.endpoint(cfg.grpc_port);
+  builder.AddListeningPort(address, grpc::InsecureServerCredentials());
   builder.RegisterService(service);
 
   auto server = builder.BuildAndStart();
-  std::cout << "[gRPC] Listening on port " << cfg.grpc_port << " (" << threads
-            << " threads)\n";
+  if (server)
+    std::cout << "[gRPC] Listening on " << address << " (" << threads
+              << " threads)\n";
   return server;
 }
 
